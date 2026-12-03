@@ -1,0 +1,8 @@
+{
+  "policyId": "22222222-2222-4222-8222-222222222222",
+  "billingCycleId": "33333333-3333-4333-8333-333333333333",
+  "transactionId": "provider-tx-0001",
+  "amount": 99.90,
+  "currency": "BRL",
+  "status": "SUCCEEDED"
+}

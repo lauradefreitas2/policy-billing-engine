@@ -19,15 +19,46 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@DataJpaTest
+@DataJpaTest(properties = {
+        "spring.datasource.hikari.schema=persistence_adapter_test",
+        "spring.flyway.default-schema=persistence_adapter_test"
+})
+@org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase(replace = org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase.Replace.NONE)
 @Import(PolicyPersistenceAdapter.class)
-class PolicyPersistenceAdapterTest {
+class PolicyPersistenceAdapterIT extends br.com.insurtech.policybilling.integration.PostgresRabbitSupport {
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Autowired
     private PolicyPersistenceAdapter adapter;
 
     @Autowired
     private SpringDataPolicyRepository repository;
+
+    @Autowired
+    private javax.sql.DataSource dataSource;
+
+    @Test
+    void shouldIgnoreUnpaidPoliciesLeftInTheHttpTestSchema() {
+        org.flywaydb.core.Flyway.configure().dataSource(dataSource)
+                .defaultSchema("public").schemas("public").load().migrate();
+        UUID unrelated = UUID.randomUUID();
+        jdbc.update("""
+                insert into public.policies (id, customer_id, device_brand, device_model, device_imei,
+                    device_invoice_value, coverage, monthly_premium, due_day, status, next_billing_date)
+                values (?, ?, 'Apple', 'iPhone', '123456789012345', 1000, 'NEW_DEVICE_REPLACEMENT',
+                    99.90, 10, 'PENDING_PAYMENT', date '2026-07-10')
+                """, unrelated, UUID.randomUUID());
+        jdbc.update("""
+                insert into public.billing_cycles (id, policy_id, due_date, amount, currency)
+                values (?, ?, date '2026-06-10', 99.90, 'BRL')
+                """, UUID.randomUUID(), unrelated);
+
+        assertThat(jdbc.queryForObject("select current_schema()", String.class)).isEqualTo("persistence_adapter_test");
+        assertThat(adapter.findById(unrelated)).isEmpty();
+        assertThat(adapter.findSuspensionCandidates(java.time.LocalDate.of(2026, 6, 11), null, 100)).isEmpty();
+    }
 
     @Test
     @DisplayName("should save policy successfully")
@@ -94,38 +125,32 @@ class PolicyPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("should find policies by due day and status")
-    void shouldFindPoliciesByDueDayAndStatus() {
-        PolicyEntity activeDuePolicy = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.ACTIVE);
-        PolicyEntity pendingDuePolicy = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.PENDING_PAYMENT);
-        PolicyEntity activeOtherDueDayPolicy = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 11, PolicyStatus.ACTIVE);
-        repository.saveAllAndFlush(List.of(activeDuePolicy, pendingDuePolicy, activeOtherDueDayPolicy));
-
-        List<Policy> result = adapter.findByDueDayAndStatus(10, PolicyStatus.ACTIVE);
-
-        assertThat(result).hasSize(1);
-        Policy policy = result.getFirst();
-        assertThat(policy.id()).isEqualTo(activeDuePolicy.getId());
-        assertThat(policy.dueDay()).isEqualTo(10);
-        assertThat(policy.status()).isEqualTo(PolicyStatus.ACTIVE);
-        assertThat(policy.coverage()).isEqualTo(CoverageType.NEW_DEVICE_REPLACEMENT);
-        assertThat(policy.device().imei()).isEqualTo(TestFixtures.DEVICE_IMEI);
+    void shouldSelectDueCandidatesInBoundedKeysetPagesAndExcludeCanceledOrFuturePolicies() {
+        var due = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.ACTIVE);
+        var pending = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.PENDING_PAYMENT);
+        var future = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 11, PolicyStatus.ACTIVE);
+        var canceled = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.CANCELED);
+        repository.saveAllAndFlush(List.of(due, pending, future, canceled));
+        var date = java.time.LocalDate.of(2026, 6, 10);
+        var first = adapter.findBillingCandidates(date, null, 1);
+        var second = adapter.findBillingCandidates(date, first.getFirst(), 1);
+        assertThat(java.util.stream.Stream.concat(first.stream(), second.stream()).toList())
+                .containsExactlyInAnyOrder(due.getId(), pending.getId());
+        assertThat(adapter.findBillingCandidates(date, second.getFirst(), 1)).isEmpty();
     }
 
     @Test
-    @DisplayName("should find policies by status")
-    void shouldFindPoliciesByStatus() {
-        PolicyEntity pendingPolicy = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.PENDING_PAYMENT);
-        PolicyEntity activePolicy = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.ACTIVE);
-        repository.saveAllAndFlush(List.of(pendingPolicy, activePolicy));
-
-        List<Policy> result = adapter.findByStatus(PolicyStatus.PENDING_PAYMENT);
-
-        assertThat(result).hasSize(1);
-        Policy policy = result.getFirst();
-        assertThat(policy.id()).isEqualTo(pendingPolicy.getId());
-        assertThat(policy.status()).isEqualTo(PolicyStatus.PENDING_PAYMENT);
-        assertThat(policy.coverage()).isEqualTo(CoverageType.NEW_DEVICE_REPLACEMENT);
+    void shouldSelectOnlyPoliciesWithTrulyOverdueUnpaidCycles() {
+        var due = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.PENDING_PAYMENT);
+        var paid = TestFixtures.policyEntity(UUID.randomUUID(), UUID.randomUUID(), 10, PolicyStatus.ACTIVE);
+        repository.saveAllAndFlush(List.of(due, paid));
+        for (var p : List.of(due, paid)) {
+            jdbc.update("insert into billing_cycles (id,policy_id,due_date,amount,currency,paid_at) values (?,?,date '2026-06-10',99.90,'BRL',?)",
+                    UUID.randomUUID(), p.getId(), p == paid ? java.sql.Timestamp.from(java.time.Instant.now()) : null);
+        }
+        assertThat(adapter.findSuspensionCandidates(java.time.LocalDate.of(2026, 6, 10), null, 10)).isEmpty();
+        assertThat(adapter.findSuspensionCandidates(java.time.LocalDate.of(2026, 6, 11), null, 10))
+                .containsExactly(due.getId());
     }
 
     @Test
@@ -179,6 +204,7 @@ class PolicyPersistenceAdapterTest {
                 29,
                 "ACTIVE"
         );
+        invalidEntity.setNextBillingDate(java.time.LocalDate.of(2026, 6, 28));
 
         assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> repository.saveAndFlush(invalidEntity)))
                 .isInstanceOf(DataIntegrityViolationException.class);

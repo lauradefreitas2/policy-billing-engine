@@ -8,17 +8,21 @@ import br.com.insurtech.policybilling.domain.model.MobileDevice;
 import br.com.insurtech.policybilling.domain.model.Policy;
 
 import java.util.Objects;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.UUID;
 
 public class CreatePolicyUseCaseImpl implements CreatePolicyUseCase {
 
     private final PolicyRepositoryPort policyRepositoryPort;
+    private final Clock clock;
 
-    public CreatePolicyUseCaseImpl(PolicyRepositoryPort policyRepositoryPort) {
+    public CreatePolicyUseCaseImpl(PolicyRepositoryPort policyRepositoryPort, Clock clock) {
         this.policyRepositoryPort = Objects.requireNonNull(
                 policyRepositoryPort,
                 "policyRepositoryPort must not be null"
         );
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
     @Override
@@ -42,6 +46,7 @@ public class CreatePolicyUseCaseImpl implements CreatePolicyUseCase {
                 command.dueDay()
         );
 
+        policy.scheduleBillingFrom(LocalDate.now(clock));
         return policyRepositoryPort.save(policy);
     }
 }

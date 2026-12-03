@@ -15,6 +15,12 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler({org.springframework.dao.ConcurrencyFailureException.class,
+            org.springframework.dao.DuplicateKeyException.class})
+    public ProblemDetail handleConcurrentWrite(RuntimeException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "Concurrent update or duplicate transaction; retry with the same transaction identity");
+    }
 
     @ExceptionHandler(PolicyNotFoundException.class)
     public ProblemDetail handlePolicyNotFoundException(PolicyNotFoundException ex) {

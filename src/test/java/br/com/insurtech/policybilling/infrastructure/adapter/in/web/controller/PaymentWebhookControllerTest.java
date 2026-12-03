@@ -55,7 +55,7 @@ class PaymentWebhookControllerTest {
     void shouldConfirmSuccessfulPaymentAndReturnActivePolicy() throws Exception {
         Policy activePolicy = TestFixtures.activePolicy();
         PaymentWebhookRequest request = new PaymentWebhookRequest(
-                activePolicy.id(),
+                activePolicy.id(), UUID.randomUUID(), "tx-1", TestFixtures.MONTHLY_PREMIUM, "BRL",
                 SuccessfulPaymentStatus.SUCCEEDED
         );
         when(confirmPaymentUseCase.execute(any(ConfirmPaymentCommand.class))).thenReturn(activePolicy);
@@ -108,7 +108,7 @@ class PaymentWebhookControllerTest {
     @DisplayName("should return 404 when policy does not exist")
     void shouldReturn404WhenPolicyDoesNotExist() throws Exception {
         UUID policyId = UUID.randomUUID();
-        PaymentWebhookRequest request = new PaymentWebhookRequest(policyId, SuccessfulPaymentStatus.PAID);
+        PaymentWebhookRequest request = new PaymentWebhookRequest(policyId, UUID.randomUUID(), "tx-1", TestFixtures.MONTHLY_PREMIUM, "BRL", SuccessfulPaymentStatus.PAID);
         when(confirmPaymentUseCase.execute(any(ConfirmPaymentCommand.class)))
                 .thenThrow(new PolicyNotFoundException(policyId));
 
@@ -123,7 +123,7 @@ class PaymentWebhookControllerTest {
     @DisplayName("should return 422 when canceled policy cannot be reactivated")
     void shouldReturn422WhenCanceledPolicyCannotBeReactivated() throws Exception {
         PaymentWebhookRequest request = new PaymentWebhookRequest(
-                TestFixtures.POLICY_ID,
+                TestFixtures.POLICY_ID, UUID.randomUUID(), "tx-1", TestFixtures.MONTHLY_PREMIUM, "BRL",
                 SuccessfulPaymentStatus.SUCCEEDED
         );
         when(confirmPaymentUseCase.execute(any(ConfirmPaymentCommand.class)))

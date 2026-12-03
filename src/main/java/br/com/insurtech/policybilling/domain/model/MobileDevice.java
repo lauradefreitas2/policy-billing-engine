@@ -40,6 +40,6 @@ public record MobileDevice(
         if (invoiceValue.signum() <= 0) {
             throw new DomainException("invoiceValue must be positive");
         }
-        return invoiceValue;
+        return Money.positive(invoiceValue, "invoiceValue");
     }
 }

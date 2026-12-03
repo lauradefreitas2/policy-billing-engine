@@ -1,11 +1,11 @@
 package br.com.insurtech.policybilling.application.port.out;
 
 import br.com.insurtech.policybilling.domain.model.Policy;
-import br.com.insurtech.policybilling.domain.model.PolicyStatus;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.LocalDate;
 
 public interface PolicyRepositoryPort {
 
@@ -13,7 +13,12 @@ public interface PolicyRepositoryPort {
 
     Optional<Policy> findById(UUID id);
 
-    List<Policy> findByDueDayAndStatus(int dueDay, PolicyStatus status);
+    Optional<Policy> findByIdForUpdate(UUID id);
 
-    List<Policy> findByStatus(PolicyStatus status);
+    List<UUID> findBillingCandidates(LocalDate today, UUID after, int limit);
+
+    List<UUID> findSuspensionCandidates(LocalDate today, UUID after, int limit);
+
+    List<UUID> findCancellationCandidates(LocalDate today, UUID after, int limit);
+
 }
