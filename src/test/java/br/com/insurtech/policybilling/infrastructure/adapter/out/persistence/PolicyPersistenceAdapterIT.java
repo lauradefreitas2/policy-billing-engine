@@ -19,7 +19,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@DataJpaTest
+@DataJpaTest(properties = {
+        "spring.datasource.hikari.schema=persistence_adapter_test",
+        "spring.flyway.default-schema=persistence_adapter_test"
+})
 @org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase(replace = org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase.Replace.NONE)
 @Import(PolicyPersistenceAdapter.class)
 class PolicyPersistenceAdapterIT extends br.com.insurtech.policybilling.integration.PostgresRabbitSupport {
@@ -32,6 +35,30 @@ class PolicyPersistenceAdapterIT extends br.com.insurtech.policybilling.integrat
 
     @Autowired
     private SpringDataPolicyRepository repository;
+
+    @Autowired
+    private javax.sql.DataSource dataSource;
+
+    @Test
+    void shouldIgnoreUnpaidPoliciesLeftInTheHttpTestSchema() {
+        org.flywaydb.core.Flyway.configure().dataSource(dataSource)
+                .defaultSchema("public").schemas("public").load().migrate();
+        UUID unrelated = UUID.randomUUID();
+        jdbc.update("""
+                insert into public.policies (id, customer_id, device_brand, device_model, device_imei,
+                    device_invoice_value, coverage, monthly_premium, due_day, status, next_billing_date)
+                values (?, ?, 'Apple', 'iPhone', '123456789012345', 1000, 'NEW_DEVICE_REPLACEMENT',
+                    99.90, 10, 'PENDING_PAYMENT', date '2026-07-10')
+                """, unrelated, UUID.randomUUID());
+        jdbc.update("""
+                insert into public.billing_cycles (id, policy_id, due_date, amount, currency)
+                values (?, ?, date '2026-06-10', 99.90, 'BRL')
+                """, UUID.randomUUID(), unrelated);
+
+        assertThat(jdbc.queryForObject("select current_schema()", String.class)).isEqualTo("persistence_adapter_test");
+        assertThat(adapter.findById(unrelated)).isEmpty();
+        assertThat(adapter.findSuspensionCandidates(java.time.LocalDate.of(2026, 6, 11), null, 100)).isEmpty();
+    }
 
     @Test
     @DisplayName("should save policy successfully")

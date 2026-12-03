@@ -17,7 +17,7 @@ Rede privada Railway
   Keycloak -> PostgreSQL (schema keycloak)
 ```
 
-Use uma única réplica da aplicação. Os jobs Quartz usam armazenamento em memória e seriam executados por todas as réplicas.
+Quartz agora usa armazenamento JDBC com clustering. Réplicas do mesmo ambiente devem compartilhar banco, nome do scheduler, configuração e relógios sincronizados. Comece com uma réplica e valide carga/failover antes de ampliar. Não compartilhe banco de negócio entre ambientes.
 
 ## 1. Publicação da aplicação
 
@@ -26,9 +26,9 @@ Depois de um push aprovado na `main`, o GitHub Actions publica duas tags no GitH
 - `ghcr.io/lauradefreitas2/policy-billing-engine:development`
 - `ghcr.io/lauradefreitas2/policy-billing-engine:sha-<commit>`
 
-A tag por SHA é imutável e deve ser usada para rollback. A tag `development` acompanha o último build aprovado da `main`.
+A tag por SHA identifica o commit; fixe o digest para garantir a identidade da imagem implantada. A tag `development` acompanha o último build aprovado da `main`. O rollback precisa considerar as migrações e os pagamentos já recebidos.
 
-No Railway Hobby, conecte o serviço App diretamente ao repositório GitHub e habilite a espera pelos checks da CI. Nesse modo, o Railway recompila o mesmo commit aprovado. Deploy direto da imagem privada do GHCR exige um plano que aceite credenciais de registry.
+Uma opção é conectar o serviço App ao repositório GitHub e configurar a espera pelos checks da CI. Nesse modo, o serviço recompila o commit aprovado. Confira na plataforma o suporte e as condições do seu plano para imagens privadas e credenciais de registry; este repositório não provisiona nem contrata infraestrutura.
 
 ## 2. Projeto Railway
 
@@ -89,6 +89,9 @@ O realm é importado somente quando ainda não existe no banco. Alterar essas va
 
 ```dotenv
 SPRING_PROFILES_ACTIVE=dev
+PAYMENT_WEBHOOK_SECRET=<segredo-aleatorio-exclusivo-com-pelo-menos-32-caracteres>
+BILLING_ZONE=America/Recife
+SCHEDULER_ENABLED=true
 SPRING_DATASOURCE_URL=jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}
 SPRING_DATASOURCE_USERNAME=${{Postgres.PGUSER}}
 SPRING_DATASOURCE_PASSWORD=${{Postgres.PGPASSWORD}}
@@ -111,7 +114,9 @@ APP_OUTBOX_MAX_ATTEMPTS=5
 APP_OUTBOX_RETRY_DELAY=10s
 ```
 
-Configure o health check do serviço App como `/actuator/health`, com timeout de pelo menos 120 segundos, e a política de reinício como `ON_FAILURE`. Mantenha apenas uma réplica.
+Configure o health check do serviço App como `/actuator/health`, com timeout de pelo menos 120 segundos, e a política de reinício como `ON_FAILURE`. Dev usa os crons diários, não os intervalos acelerados locais. Na atualização de uma base 1.5, use inicialmente `SCHEDULER_ENABLED=false` e siga a reconciliação em [production-validation.md](production-validation.md).
+
+Realms já existentes precisam das roles `policies.read`, `policies.write` e `operations.read`, atribuídas conforme a função do operador. O client deve incluir o client scope `roles`. O usuário do import remoto recebe leitura/escrita de apólices, mas não acesso operacional ao Actuator por padrão.
 
 ## 7. Validação
 
@@ -123,9 +128,11 @@ Depois do deploy, valide nesta ordem:
 4. `POST /api/v1/policies` persiste uma apólice no PostgreSQL.
 5. RabbitMQ recebe o evento depois do fluxo de cancelamento e o registro correspondente fica `PUBLISHED` em `outbox_events`.
 6. `/actuator/info` sem token retorna `401`.
+7. Um JWT sem a permissão requerida retorna `403`; com `operations.read`, o Actuator informa a versão atual do build.
+8. O webhook sem assinatura retorna `401`. Para um pagamento válido, use um ciclo real e o auxiliar de assinatura descrito no README.
 
 ## Releases
 
 O ambiente `development` acompanha a `main`; GitHub Releases não devem disparar esse deploy.
 
-Quando `1.3.0-SNAPSHOT` estiver pronto para estabilização, remova o sufixo `SNAPSHOT`, crie a tag `v1.3.0` e publique a primeira GitHub Release. Uma futura produção deve aceitar somente imagens versionadas e exigir aprovação por GitHub Environment.
+Quando `2.0.0-SNAPSHOT` estiver pronta para estabilização, remova o sufixo `SNAPSHOT` após revisão e testes e publique a tag/release `v2.0.0`. Isso não dispara um deploy nem cria uma imagem com tag de release no workflow atual. Produção deve promover um digest aprovado e seguir o [roteiro de migração e validação](production-validation.md).
