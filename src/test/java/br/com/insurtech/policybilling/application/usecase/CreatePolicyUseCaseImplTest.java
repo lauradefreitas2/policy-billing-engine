@@ -28,11 +28,27 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @ExtendWith(MockitoExtension.class)
 class CreatePolicyUseCaseImplTest {
 
+    @Test
+    void shouldUseBusinessDateInsteadOfUtcDateNearMidnight() {
+        var command = new CreatePolicyCommand(TestFixtures.CUSTOMER_ID, TestFixtures.DEVICE_BRAND,
+                TestFixtures.DEVICE_MODEL, TestFixtures.DEVICE_IMEI, TestFixtures.DEVICE_INVOICE_VALUE,
+                TestFixtures.MONTHLY_PREMIUM, 9);
+        doAnswer(invocation -> invocation.getArgument(0)).when(policyRepositoryPort).save(any());
+        assertThat(createPolicyUseCase.execute(command).nextBillingDate())
+                .isEqualTo(java.time.LocalDate.of(2026, 6, 9));
+    }
+
     @Mock
     private PolicyRepositoryPort policyRepositoryPort;
 
-    @InjectMocks
     private CreatePolicyUseCaseImpl createPolicyUseCase;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        createPolicyUseCase = new CreatePolicyUseCaseImpl(policyRepositoryPort,
+                java.time.Clock.fixed(java.time.Instant.parse("2026-06-10T01:00:00Z"),
+                        java.time.ZoneId.of("America/Recife")));
+    }
 
     @Test
     @DisplayName("should issue active policy successfully")
@@ -54,6 +70,7 @@ class CreatePolicyUseCaseImplTest {
         assertThat(result.monthlyPremium()).isEqualByComparingTo(command.monthlyPremium());
         assertThat(result.dueDay()).isEqualTo(command.dueDay());
         assertThat(result.status()).isEqualTo(PolicyStatus.ACTIVE);
+        assertThat(result.nextBillingDate()).isEqualTo(java.time.LocalDate.of(2026, 6, 10));
         ArgumentCaptor<Policy> policyCaptor = ArgumentCaptor.forClass(Policy.class);
         verify(policyRepositoryPort).save(policyCaptor.capture());
 
@@ -130,7 +147,7 @@ class CreatePolicyUseCaseImplTest {
     @Test
     @DisplayName("should throw exception when instantiating with null repository")
     void shouldThrowExceptionWhenRepositoryIsNull() {
-        assertThatThrownBy(() -> new CreatePolicyUseCaseImpl(null))
+        assertThatThrownBy(() -> new CreatePolicyUseCaseImpl(null, java.time.Clock.systemUTC()))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("policyRepositoryPort must not be null");
     }

@@ -36,7 +36,9 @@ public final class TestFixtures {
     }
 
     public static Policy activePolicy(UUID id, UUID customerId, int dueDay) {
-        return Policy.issue(id, customerId, validMobileDevice(), MONTHLY_PREMIUM, dueDay);
+        Policy policy = Policy.issue(id, customerId, validMobileDevice(), MONTHLY_PREMIUM, dueDay);
+        policy.scheduleBillingFrom(java.time.LocalDate.of(2026, 6, 1));
+        return policy;
     }
 
     public static Policy policyWithStatus(PolicyStatus status) {
@@ -44,7 +46,7 @@ public final class TestFixtures {
     }
 
     public static Policy policyWithStatus(UUID id, UUID customerId, int dueDay, PolicyStatus status) {
-        return new Policy(
+        Policy policy = new Policy(
                 id,
                 customerId,
                 validMobileDevice(),
@@ -54,6 +56,8 @@ public final class TestFixtures {
                 status,
                 status == PolicyStatus.SUSPENDED ? SUSPENDED_AT : null
         );
+        policy.scheduleBillingFrom(java.time.LocalDate.of(2026, 6, 1));
+        return policy;
     }
 
     public static CreatePolicyCommand validCreatePolicyCommand() {
@@ -81,7 +85,7 @@ public final class TestFixtures {
     }
 
     public static PolicyEntity policyEntity(UUID id, UUID customerId, int dueDay, PolicyStatus status) {
-        return new PolicyEntity(
+        PolicyEntity entity = new PolicyEntity(
                 id,
                 customerId,
                 DEVICE_BRAND,
@@ -94,5 +98,7 @@ public final class TestFixtures {
                 status.name(),
                 status == PolicyStatus.SUSPENDED ? SUSPENDED_AT : null
         );
+        entity.setNextBillingDate(java.time.LocalDate.of(2026, 6, dueDay));
+        return entity;
     }
 }

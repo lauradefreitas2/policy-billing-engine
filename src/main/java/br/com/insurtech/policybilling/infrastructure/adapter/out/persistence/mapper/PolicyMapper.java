@@ -16,7 +16,7 @@ public final class PolicyMapper {
     public static PolicyEntity toEntity(Policy policy) {
         Objects.requireNonNull(policy, "policy must not be null");
 
-        return new PolicyEntity(
+        PolicyEntity entity = new PolicyEntity(
                 policy.id(),
                 policy.customerId(),
                 policy.device().brand(),
@@ -29,6 +29,8 @@ public final class PolicyMapper {
                 policy.status().name(),
                 policy.suspendedAt()
         );
+        entity.setNextBillingDate(policy.nextBillingDate());
+        return entity;
     }
 
     public static Policy toDomain(PolicyEntity entity) {
@@ -41,7 +43,7 @@ public final class PolicyMapper {
                 entity.getDeviceInvoiceValue()
         );
 
-        return new Policy(
+        Policy policy = new Policy(
                 entity.getId(),
                 entity.getCustomerId(),
                 device,
@@ -51,5 +53,7 @@ public final class PolicyMapper {
                 PolicyStatus.valueOf(entity.getStatus()),
                 entity.getSuspendedAt()
         );
+        policy.restoreNextBillingDate(entity.getNextBillingDate());
+        return policy;
     }
 }

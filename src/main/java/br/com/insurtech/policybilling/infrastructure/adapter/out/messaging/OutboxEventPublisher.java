@@ -2,111 +2,61 @@ package br.com.insurtech.policybilling.infrastructure.adapter.out.messaging;
 
 import br.com.insurtech.policybilling.application.port.out.PolicyCanceledEvent;
 import br.com.insurtech.policybilling.application.port.out.PolicyEventPublisherPort;
+import br.com.insurtech.policybilling.infrastructure.adapter.out.persistence.OutboxClaimStore;
 import br.com.insurtech.policybilling.infrastructure.adapter.out.persistence.PolicyEventOutboxPersistenceAdapter;
-import br.com.insurtech.policybilling.infrastructure.adapter.out.persistence.SpringDataOutboxEventRepository;
-import br.com.insurtech.policybilling.infrastructure.adapter.out.persistence.entity.OutboxEventEntity;
 import br.com.insurtech.policybilling.infrastructure.config.OutboxProperties;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.time.Clock;
-import java.time.Instant;
-import java.util.List;
-import java.util.Objects;
 
 @Component
 public class OutboxEventPublisher {
-
     private static final Logger log = LoggerFactory.getLogger(OutboxEventPublisher.class);
-    private static final List<String> READY_STATUSES = List.of(
-            OutboxEventEntity.PENDING,
-            OutboxEventEntity.RETRY
-    );
-
-    private final SpringDataOutboxEventRepository outboxRepository;
-    private final PolicyEventPublisherPort eventPublisher;
-    private final ObjectMapper objectMapper;
-    private final MeterRegistry meterRegistry;
+    private final OutboxClaimStore claims;
+    private final PolicyEventPublisherPort publisher;
+    private final ObjectMapper mapper;
+    private final MeterRegistry metrics;
     private final OutboxProperties properties;
-    private final Clock clock;
 
-    public OutboxEventPublisher(
-            SpringDataOutboxEventRepository outboxRepository,
-            PolicyEventPublisherPort eventPublisher,
-            ObjectMapper objectMapper,
-            MeterRegistry meterRegistry,
-            OutboxProperties properties,
-            Clock clock
-    ) {
-        this.outboxRepository = Objects.requireNonNull(outboxRepository, "outboxRepository must not be null");
-        this.eventPublisher = Objects.requireNonNull(eventPublisher, "eventPublisher must not be null");
-        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
-        this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry must not be null");
-        this.properties = Objects.requireNonNull(properties, "properties must not be null");
-        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    public OutboxEventPublisher(OutboxClaimStore claims, PolicyEventPublisherPort publisher,
+            ObjectMapper mapper, MeterRegistry metrics, OutboxProperties properties) {
+        this.claims = claims;
+        this.publisher = publisher;
+        this.mapper = mapper;
+        this.metrics = metrics;
+        this.properties = properties;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public int publishPendingEvents() {
-        Instant now = clock.instant();
-        List<OutboxEventEntity> events = outboxRepository.findReadyEvents(
-                READY_STATUSES,
-                now,
-                PageRequest.of(0, properties.getBatchSize())
-        );
-
-        events.forEach(event -> publish(event, now));
-        return events.size();
+        int processed = 0;
+        while (processed < properties.getBatchSize()) {
+            var claim = claims.claimNext();
+            if (claim.isEmpty()) break;
+            publish(claim.get());
+            processed++;
+        }
+        return processed;
     }
 
-    private void publish(OutboxEventEntity event, Instant now) {
+    private void publish(OutboxClaimStore.Claim claim) {
+        String failure = null;
         try {
-            eventPublisher.publishPolicyCanceledEvent(deserialize(event));
-            event.markPublished(now);
-            meterRegistry.counter("outbox.events", "result", "published").increment();
-            log.info("Published outbox event {} for policy {}", event.getId(), event.getAggregateId());
-        } catch (RuntimeException ex) {
-            event.markFailed(
-                    now,
-                    properties.getMaxAttempts(),
-                    properties.getRetryDelay(),
-                    rootMessage(ex)
-            );
-            String result = OutboxEventEntity.DEAD.equals(event.getStatus()) ? "dead" : "retry";
-            meterRegistry.counter("outbox.events", "result", result).increment();
-            log.warn(
-                    "Failed to publish outbox event {} on attempt {}. New status: {}",
-                    event.getId(),
-                    event.getAttempts(),
-                    event.getStatus(),
-                    ex
-            );
+            if (!PolicyEventOutboxPersistenceAdapter.POLICY_CANCELED_EVENT_TYPE.equals(claim.eventType())) {
+                throw new IllegalArgumentException("Unsupported event type: " + claim.eventType());
+            }
+            publisher.publishPolicyCanceledEvent(mapper.readValue(claim.payload(), PolicyCanceledEvent.class));
+        } catch (RuntimeException | JsonProcessingException ex) {
+            failure = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            log.warn("Publication failed for event {}", claim.id(), ex);
         }
-    }
-
-    private PolicyCanceledEvent deserialize(OutboxEventEntity event) {
-        if (!PolicyEventOutboxPersistenceAdapter.POLICY_CANCELED_EVENT_TYPE.equals(event.getEventType())) {
-            throw new IllegalArgumentException("Unsupported outbox event type: " + event.getEventType());
-        }
-
-        try {
-            return objectMapper.readValue(event.getPayload(), PolicyCanceledEvent.class);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Unable to deserialize outbox event " + event.getId(), ex);
-        }
-    }
-
-    private static String rootMessage(RuntimeException exception) {
-        Throwable cause = exception;
-        while (cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+        // A failed completion must leave the lease reclaimable, never pretend the broker call was undone.
+        String result = claims.complete(claim, failure);
+        metrics.counter("outbox.events", "result", result).increment();
     }
 }

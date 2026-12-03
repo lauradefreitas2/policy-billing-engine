@@ -20,7 +20,12 @@
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256"
-      }
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "roles"
+      ]
     }
   ],
   "users": [
@@ -37,7 +42,24 @@
           "value": "${DEV_TEST_USER_PASSWORD}",
           "temporary": false
         }
+      ],
+      "realmRoles": [
+        "policies.read",
+        "policies.write"
       ]
     }
-  ]
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "policies.read"
+      },
+      {
+        "name": "policies.write"
+      },
+      {
+        "name": "operations.read"
+      }
+    ]
+  }
 }

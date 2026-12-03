@@ -18,6 +18,7 @@ public final class Policy {
     private final int dueDay;
     private PolicyStatus status;
     private LocalDateTime suspendedAt;
+    private LocalDate nextBillingDate;
 
     public static Policy issue(
             UUID id,
@@ -86,6 +87,31 @@ public final class Policy {
         this.suspendedAt = null;
     }
 
+    public void scheduleBillingFrom(LocalDate issuedOn) {
+        if (nextBillingDate != null) return;
+        LocalDate candidate = Objects.requireNonNull(issuedOn).withDayOfMonth(dueDay);
+        nextBillingDate = candidate.isBefore(issuedOn) ? candidate.plusMonths(1) : candidate;
+    }
+
+    public void restoreNextBillingDate(LocalDate nextBillingDate) {
+        if (Objects.requireNonNull(nextBillingDate).getDayOfMonth() != dueDay) {
+            throw new DomainException("Next billing date must match due day");
+        }
+        this.nextBillingDate = Objects.requireNonNull(nextBillingDate);
+    }
+
+    public void openBillingCycle() {
+        if (status == PolicyStatus.CANCELED || nextBillingDate == null) {
+            throw new DomainException("Policy cannot open a billing cycle");
+        }
+        nextBillingDate = nextBillingDate.plusMonths(1);
+        if (status == PolicyStatus.ACTIVE) markAsPendingPayment();
+    }
+
+    public LocalDate nextBillingDate() {
+        return nextBillingDate;
+    }
+
     public void cancel() {
         if (status == PolicyStatus.CANCELED) {
             return;
@@ -121,7 +147,7 @@ public final class Policy {
         if (monthlyPremium.signum() <= 0) {
             throw new DomainException("monthlyPremium must be greater than zero");
         }
-        return monthlyPremium;
+        return Money.positive(monthlyPremium, "monthlyPremium");
     }
 
     private static int validateDueDay(int dueDay) {
@@ -172,6 +198,7 @@ public final class Policy {
 
     public boolean isDueForBilling(LocalDate currentDate) {
         Objects.requireNonNull(currentDate, "currentDate must not be null");
-        return status == PolicyStatus.ACTIVE && currentDate.getDayOfMonth() == dueDay;
+        return status != PolicyStatus.CANCELED && nextBillingDate != null
+                && !nextBillingDate.isAfter(currentDate);
     }
 }

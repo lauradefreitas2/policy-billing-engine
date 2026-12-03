@@ -26,7 +26,8 @@ public class PaymentWebhookController implements PaymentWebhookApi {
     public ResponseEntity<PaymentWebhookResponse> confirmPayment(
             @Valid @RequestBody PaymentWebhookRequest request
     ) {
-        ConfirmPaymentCommand command = new ConfirmPaymentCommand(request.policyId(), request.status());
+        ConfirmPaymentCommand command = new ConfirmPaymentCommand(request.policyId(), request.billingCycleId(),
+                request.transactionId(), request.amount(), request.currency(), request.status());
         Policy policy = confirmPaymentUseCase.execute(command);
 
         return ResponseEntity.ok(new PaymentWebhookResponse(policy.id(), policy.status()));

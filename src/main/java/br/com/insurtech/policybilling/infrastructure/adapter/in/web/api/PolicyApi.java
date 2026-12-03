@@ -37,6 +37,7 @@ public interface PolicyApi {
                     """
     )
     @ApiResponses({
+            @ApiResponse(responseCode = "403", description = "Permissao policies.write ausente."),
             @ApiResponse(
                     responseCode = "201",
                     description = "Apólice emitida com sucesso.",

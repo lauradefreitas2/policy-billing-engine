@@ -1,53 +1,40 @@
 package br.com.insurtech.policybilling.application.usecase;
 
 import br.com.insurtech.policybilling.application.port.in.ProcessDailyBillingUseCase;
+import br.com.insurtech.policybilling.application.port.out.BillingCycleRepositoryPort;
 import br.com.insurtech.policybilling.application.port.out.PolicyRepositoryPort;
-import br.com.insurtech.policybilling.domain.model.Policy;
-import br.com.insurtech.policybilling.domain.model.PolicyStatus;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
+import br.com.insurtech.policybilling.domain.model.BillingCycle;
 import java.time.LocalDate;
-import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 public class ProcessDailyBillingUseCaseImpl implements ProcessDailyBillingUseCase {
+    private final PolicyRepositoryPort policies;
+    private final BillingCycleRepositoryPort cycles;
+    private final PolicyBatchProcessor batches;
 
-    private static final Logger log = LoggerFactory.getLogger(ProcessDailyBillingUseCaseImpl.class);
-
-    private final PolicyRepositoryPort policyRepositoryPort;
-
-    public ProcessDailyBillingUseCaseImpl(PolicyRepositoryPort policyRepositoryPort) {
-        this.policyRepositoryPort = Objects.requireNonNull(
-                policyRepositoryPort,
-                "policyRepositoryPort must not be null"
-        );
+    public ProcessDailyBillingUseCaseImpl(PolicyRepositoryPort policies,
+            BillingCycleRepositoryPort cycles, PolicyBatchProcessor batches) {
+        this.policies = Objects.requireNonNull(policies);
+        this.cycles = Objects.requireNonNull(cycles);
+        this.batches = Objects.requireNonNull(batches);
     }
 
     @Override
-    public void execute(LocalDate currentDate) {
-        Objects.requireNonNull(currentDate, "currentDate must not be null");
-
-        int dueDay = currentDate.getDayOfMonth();
-        log.info("Starting daily billing processing for date {} and due day {}", currentDate, dueDay);
-
-        List<Policy> duePolicies = policyRepositoryPort.findByDueDayAndStatus(dueDay, PolicyStatus.ACTIVE);
-        log.info("Found {} active policies due for billing day {}", duePolicies.size(), dueDay);
-
-        int processedPolicies = 0;
-        for (Policy policy : duePolicies) {
-            if (policy.isDueForBilling(currentDate)) {
-                markPolicyAsPendingPayment(policy);
-                processedPolicies++;
-            }
-        }
-
-        log.info("Finished daily billing processing for date {}. Processed policies: {}", currentDate, processedPolicies);
-    }
-
-    private void markPolicyAsPendingPayment(Policy policy) {
-        policy.markAsPendingPayment();
-        policyRepositoryPort.save(policy);
-        log.debug("Policy {} marked as pending payment", policy.id());
+    public void execute(LocalDate today) {
+        Objects.requireNonNull(today);
+        batches.process((after, limit) -> policies.findBillingCandidates(today, after, limit), id ->
+            policies.findByIdForUpdate(id).ifPresent(policy -> {
+                if (!policy.isDueForBilling(today)) return;
+                // Recover missed months after downtime, preserving one cycle per contractual due date.
+                while (policy.isDueForBilling(today)) {
+                    LocalDate due = policy.nextBillingDate();
+                    if (cycles.findByPolicyAndDueDate(id, due).isEmpty()) {
+                        cycles.save(new BillingCycle(UUID.randomUUID(), id, due, policy.monthlyPremium(), "BRL", null));
+                    }
+                    policy.openBillingCycle();
+                }
+                policies.save(policy);
+            }));
     }
 }

@@ -16,7 +16,7 @@ public class TransactionalConfirmPaymentUseCase implements ConfirmPaymentUseCase
     }
 
     @Override
-    @Transactional
+    @Transactional(timeout = 30)
     public Policy execute(ConfirmPaymentCommand command) {
         return delegate.execute(command);
     }

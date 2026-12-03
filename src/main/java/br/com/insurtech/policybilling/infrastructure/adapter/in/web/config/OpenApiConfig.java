@@ -62,7 +62,8 @@ public class OpenApiConfig {
     private SecurityScheme keycloakOAuth2SecurityScheme() {
         return new SecurityScheme()
                 .type(SecurityScheme.Type.OAUTH2)
-                .description("Autenticação OAuth2 via Keycloak. Use o botão Authorize do Swagger.")
+                .description("OAuth2 via Keycloak. Emissao exige policies.write; consultas exigem policies.read; "
+                        + "Actuator exige operations.read (scopes ou realm roles).")
                 .flows(new OAuthFlows()
                         .authorizationCode(new OAuthFlow()
                                 .authorizationUrl(properties.oauthIssuerUri() + "/protocol/openid-connect/auth")

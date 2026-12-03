@@ -1,76 +1,25 @@
 package br.com.insurtech.policybilling.architecture;
 
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import com.tngtech.archunit.junit.AnalyzeClasses;
+import com.tngtech.archunit.junit.ArchTest;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchRule;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+@AnalyzeClasses(packages = "br.com.insurtech.policybilling", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureBoundaryTest {
+    @ArchTest
+    static final ArchRule domainIsIndependent = classes().that().resideInAPackage("..domain..")
+            .should().onlyDependOnClassesThat().resideInAnyPackage("java..", "..domain..");
 
-    private static final Path DOMAIN_PATH = Path.of("src/main/java/br/com/insurtech/policybilling/domain");
-    private static final Path APPLICATION_PATH = Path.of("src/main/java/br/com/insurtech/policybilling/application");
-    private static final List<String> FORBIDDEN_DOMAIN_IMPORTS = List.of(
-            "import org.springframework.",
-            "import jakarta.",
-            "import org.springframework.amqp.",
-            "import org.springframework.security."
-    );
-    private static final List<String> FORBIDDEN_APPLICATION_IMPORTS = List.of(
-            "import br.com.insurtech.policybilling.infrastructure.",
-            "import org.springframework.web.",
-            "import org.springframework.data.",
-            "import org.springframework.amqp.",
-            "import org.springframework.security."
-    );
+    @ArchTest
+    static final ArchRule applicationDependsOnlyOnDomainAndPorts = classes()
+            .that().resideInAPackage("..application..")
+            .should().onlyDependOnClassesThat().resideInAnyPackage("java..", "..domain..", "..application..");
 
-    @Test
-    @DisplayName("domain layer should not depend on frameworks")
-    void domainLayerShouldNotDependOnFrameworks() throws IOException {
-        List<Path> domainFiles = javaFilesIn(DOMAIN_PATH);
-
-        List<String> violations = domainFiles.stream()
-                .flatMap(path -> forbiddenImportsIn(path).stream())
-                .toList();
-
-        assertThat(violations).isEmpty();
-    }
-
-    @Test
-    @DisplayName("application layer should not depend on infrastructure adapters")
-    void applicationLayerShouldNotDependOnInfrastructureAdapters() throws IOException {
-        List<String> violations = javaFilesIn(APPLICATION_PATH).stream()
-                .flatMap(path -> forbiddenImportsIn(path, FORBIDDEN_APPLICATION_IMPORTS).stream())
-                .toList();
-
-        assertThat(violations).isEmpty();
-    }
-
-    private static List<Path> javaFilesIn(Path root) throws IOException {
-        try (var paths = Files.walk(root)) {
-            return paths
-                    .filter(path -> path.toString().endsWith(".java"))
-                    .toList();
-        }
-    }
-
-    private static List<String> forbiddenImportsIn(Path path) {
-        return forbiddenImportsIn(path, FORBIDDEN_DOMAIN_IMPORTS);
-    }
-
-    private static List<String> forbiddenImportsIn(Path path, List<String> forbiddenImports) {
-        try {
-            String source = Files.readString(path);
-            return forbiddenImports.stream()
-                    .filter(source::contains)
-                    .map(forbiddenImport -> path + " contains " + forbiddenImport)
-                    .toList();
-        } catch (IOException ex) {
-            throw new IllegalStateException("Unable to inspect domain source file " + path, ex);
-        }
-    }
+    @ArchTest
+    static final ArchRule layersHaveNoCycles = slices()
+            .matching("br.com.insurtech.policybilling.(*)..").should().beFreeOfCycles();
 }

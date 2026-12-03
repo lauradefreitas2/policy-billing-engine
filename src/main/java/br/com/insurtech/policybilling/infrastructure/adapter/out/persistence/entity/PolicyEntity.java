@@ -7,6 +7,7 @@ import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -45,6 +46,9 @@ public class PolicyEntity {
 
     @Column(name = "suspended_at")
     private LocalDateTime suspendedAt;
+
+    @Column(name = "next_billing_date", nullable = false)
+    private LocalDate nextBillingDate;
 
     protected PolicyEntity() {
     }
@@ -104,6 +108,14 @@ public class PolicyEntity {
 
     public UUID getId() {
         return id;
+    }
+
+    public LocalDate getNextBillingDate() {
+        return nextBillingDate;
+    }
+
+    public void setNextBillingDate(LocalDate nextBillingDate) {
+        this.nextBillingDate = nextBillingDate;
     }
 
     public UUID getCustomerId() {

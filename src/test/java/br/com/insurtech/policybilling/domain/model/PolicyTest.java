@@ -18,6 +18,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PolicyTest {
 
+    @ParameterizedTest
+    @CsvSource({"2026-12-31,2027-01-10", "2026-06-10,2026-06-10", "2026-06-11,2026-07-10"})
+    void schedulesFirstDueOnOrAfterIssueDate(LocalDate issuedOn, LocalDate expected) {
+        Policy policy = createValidPolicy(10, PolicyStatus.ACTIVE);
+        policy.scheduleBillingFrom(issuedOn);
+        assertThat(policy.nextBillingDate()).isEqualTo(expected);
+        policy.scheduleBillingFrom(issuedOn.plusYears(1));
+        assertThat(policy.nextBillingDate()).isEqualTo(expected);
+        policy.openBillingCycle();
+        policy.confirmPayment();
+        assertThat(policy.isDueForBilling(expected)).isFalse();
+        assertThat(policy.nextBillingDate()).isEqualTo(expected.plusMonths(1));
+    }
+
     @Test
     @DisplayName("should create policy when all fields are valid")
     void shouldCreatePolicyWhenAllFieldsAreValid() {
@@ -73,9 +87,10 @@ class PolicyTest {
     @ParameterizedTest
     @CsvSource({
             "ACTIVE,15,true",
-            "ACTIVE,16,false",
-            "PENDING_PAYMENT,15,false",
-            "SUSPENDED,15,false",
+            "ACTIVE,14,false",
+            "ACTIVE,16,true",
+            "PENDING_PAYMENT,15,true",
+            "SUSPENDED,15,true",
             "CANCELED,15,false"
     })
     @DisplayName("should identify whether policy is due for billing based on status and day")
@@ -85,6 +100,7 @@ class PolicyTest {
             boolean expectedResult
     ) {
         Policy policy = createValidPolicy(15, status);
+        policy.scheduleBillingFrom(LocalDate.of(2026, 6, 1));
         LocalDate billingDate = LocalDate.of(2026, 6, billingDay);
 
         assertThat(policy.isDueForBilling(billingDate)).isEqualTo(expectedResult);

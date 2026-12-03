@@ -3,100 +3,40 @@ package br.com.insurtech.policybilling.infrastructure.adapter.in.web.api;
 import br.com.insurtech.policybilling.infrastructure.adapter.in.web.dto.PaymentWebhookRequest;
 import br.com.insurtech.policybilling.infrastructure.adapter.in.web.dto.PaymentWebhookResponse;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.media.ExampleObject;
-import io.swagger.v3.oas.annotations.media.Schema;
-import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 
 @RequestMapping("/api/v1/webhooks/payments")
-@Tag(
-        name = "Webhooks de pagamento",
-        description = "Recebimento de confirmações de pagamento enviadas pelo provedor externo."
-)
+@Tag(name = "Webhooks de pagamento")
 public interface PaymentWebhookApi {
-
-    @PostMapping
+    @PostMapping(consumes = "application/json", produces = "application/json")
     @SecurityRequirements
-    @Operation(
-            summary = "Confirmar pagamento de uma apólice",
+    @Operation(summary = "Liquidar um ciclo de cobranca",
             description = """
-                    Processa uma notificação de pagamento bem-sucedido.
-
-                    Apólices ACTIVE permanecem ativas. Apólices PENDING_PAYMENT ou SUSPENDED
-                    são reativadas e têm a data de suspensão removida. Apólices CANCELED não
-                    podem ser reativadas.
-                    """
-    )
-    @ApiResponses({
-            @ApiResponse(
-                    responseCode = "200",
-                    description = "Pagamento confirmado e apólice ativa.",
-                    content = @Content(
-                            mediaType = "application/json",
-                            schema = @Schema(implementation = PaymentWebhookResponse.class),
-                            examples = @ExampleObject(
-                                    value = """
-                                            {
-                                              "policyId": "a3cdd876-7f2a-4bd0-a62e-a1859388657d",
-                                              "policyStatus": "ACTIVE"
-                                            }
-                                            """
-                            )
-                    )
-            ),
-            @ApiResponse(
-                    responseCode = "400",
-                    description = "Payload ausente, malformado ou com status não suportado.",
-                    content = @Content(
-                            mediaType = "application/problem+json",
-                            schema = @Schema(implementation = org.springframework.http.ProblemDetail.class)
-                    )
-            ),
-            @ApiResponse(
-                    responseCode = "404",
-                    description = "Apólice não encontrada.",
-                    content = @Content(
-                            mediaType = "application/problem+json",
-                            schema = @Schema(implementation = org.springframework.http.ProblemDetail.class)
-                    )
-            ),
-            @ApiResponse(
-                    responseCode = "422",
-                    description = "A apólice está cancelada e não pode ser reativada.",
-                    content = @Content(
-                            mediaType = "application/problem+json",
-                            schema = @Schema(implementation = org.springframework.http.ProblemDetail.class)
-                    )
-            )
-    })
-    ResponseEntity<PaymentWebhookResponse> confirmPayment(
-            @Valid
-            @org.springframework.web.bind.annotation.RequestBody
-            @RequestBody(
-                    description = "Confirmação de pagamento vinculada a uma apólice.",
-                    required = true,
-                    content = @Content(
-                            mediaType = "application/json",
-                            schema = @Schema(implementation = PaymentWebhookRequest.class),
-                            examples = @ExampleObject(
-                                    name = "Pagamento aprovado",
-                                    value = """
-                                            {
-                                              "policyId": "a3cdd876-7f2a-4bd0-a62e-a1859388657d",
-                                              "status": "SUCCEEDED"
-                                            }
-                                            """
-                            )
-                    )
-            )
-            PaymentWebhookRequest request
-    );
+                    Assinatura HMAC-SHA256 obrigatoria sobre timestamp + "." + bytes exatos do JSON.
+                    Janela de validade de 5 minutos. Reenvios usam o mesmo transactionId e nova assinatura.
+                    Uma notificacao antiga nunca reativa uma apolice com outra mensalidade em aberto.
+                    """,
+            parameters = {
+                    @Parameter(name = "X-Payment-Timestamp", in = ParameterIn.HEADER, required = true,
+                            description = "Unix timestamp em segundos"),
+                    @Parameter(name = "X-Payment-Signature", in = ParameterIn.HEADER, required = true,
+                            description = "sha256=<HMAC hexadecimal>")
+            })
+    @ApiResponse(responseCode = "200", description = "Ciclo liquidado ou recibo ja processado; retorna o estado atual")
+    @ApiResponse(responseCode = "400", description = "Payload invalido")
+    @ApiResponse(responseCode = "401", description = "Assinatura ausente, invalida ou expirada")
+    @ApiResponse(responseCode = "404", description = "Apolice inexistente")
+    @ApiResponse(responseCode = "409", description = "Conflito concorrente; repetir com a mesma transacao")
+    @ApiResponse(responseCode = "413", description = "Payload excede 64 KiB")
+    @ApiResponse(responseCode = "422", description = "Valor, moeda, ciclo ou transacao inconsistentes; ou apolice cancelada")
+    ResponseEntity<PaymentWebhookResponse> confirmPayment(@Valid @RequestBody PaymentWebhookRequest request);
 }

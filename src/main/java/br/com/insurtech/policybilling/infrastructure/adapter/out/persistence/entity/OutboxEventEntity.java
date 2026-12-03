@@ -15,6 +15,7 @@ import java.util.UUID;
 public class OutboxEventEntity {
 
     public static final String PENDING = "PENDING";
+    public static final String PUBLISHING = "PUBLISHING";
     public static final String RETRY = "RETRY";
     public static final String PUBLISHED = "PUBLISHED";
     public static final String DEAD = "DEAD";
@@ -52,6 +53,12 @@ public class OutboxEventEntity {
     @Column(name = "last_error", length = 1000)
     private String lastError;
 
+    @Column(name = "lease_token")
+    private UUID leaseToken;
+
+    @Column(name = "leased_until")
+    private Instant leasedUntil;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -77,12 +84,14 @@ public class OutboxEventEntity {
     }
 
     public void markPublished(Instant publishedAt) {
+        clearLease();
         this.status = PUBLISHED;
         this.publishedAt = publishedAt;
         this.lastError = null;
     }
 
     public void markFailed(Instant failedAt, int maxAttempts, Duration retryDelay, String error) {
+        clearLease();
         attempts++;
         lastError = truncate(error);
 
@@ -101,6 +110,22 @@ public class OutboxEventEntity {
             return value;
         }
         return value.substring(0, 1000);
+    }
+
+    public UUID claim(Instant now, Duration leaseDuration) {
+        status = PUBLISHING;
+        leaseToken = UUID.randomUUID();
+        leasedUntil = now.plus(leaseDuration);
+        return leaseToken;
+    }
+
+    public boolean isOwnedBy(UUID token) {
+        return PUBLISHING.equals(status) && token.equals(leaseToken);
+    }
+
+    private void clearLease() {
+        leaseToken = null;
+        leasedUntil = null;
     }
 
     public UUID getId() {

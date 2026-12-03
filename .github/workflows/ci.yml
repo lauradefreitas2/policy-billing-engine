@@ -40,6 +40,20 @@ jobs:
       - name: Run verification suite
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
 
+      - name: Test webhook signing helper
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+            target/site/jacoco/
+          retention-days: 14
+
   docker-image:
     name: Publish Docker image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
